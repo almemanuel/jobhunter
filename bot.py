@@ -14,7 +14,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 import requests
 from google import genai
@@ -145,9 +145,21 @@ def _matches_employer_domain(url: str, employer_name: str) -> bool:
     return any(tok in host for tok in tokens)
 
 
+def _clean_linkedin_view_url(url: str) -> str:
+    """Normaliza URLs /jobs/view/<id> do LinkedIn removendo parâmetros de tracking."""
+    cleaned = (url or "").strip()
+    if "linkedin.com/jobs/view/" not in cleaned.lower():
+        return cleaned
+    parsed = urlparse(cleaned)
+    path = parsed.path.rstrip("/")
+    return f"https://www.linkedin.com{path}"
+
+
 def _build_linkedin_search_url(employer_name: str, job_title: str) -> str:
-    """Gera URL direta de busca no LinkedIn Jobs (universal, nunca dá 404 e escala para qualquer empresa)."""
-    keywords = quote_plus(f"{job_title} {employer_name}".strip())
+    """Gera URL limpa de busca no LinkedIn Jobs (sem códigos internos que zeram resultados)."""
+    clean_title = storage.canonical_title(job_title) or job_title
+    clean_employer = re.sub(r"\s+", " ", employer_name or "").strip()
+    keywords = quote_plus(f"{clean_title} {clean_employer}".strip())
     return f"https://www.linkedin.com/jobs/search/?keywords={keywords}&location=Brazil"
 
 
@@ -155,9 +167,27 @@ def _is_url_reachable(url: str) -> bool:
     """Validação leve (HEAD/GET) para evitar enviar links quebrados (404/410) ao usuário."""
     if not url or not url.startswith("http"):
         return False
-    # LinkedIn bloqueia HEAD sem cookies com 999, mas URLs /jobs/ são válidas
-    if "linkedin.com" in url.lower():
-        return True
+    low = url.lower()
+    if "linkedin.com" in low:
+        if "/jobs/search" in low:
+            return True
+        match = re.search(r"/jobs/view/(?:[^/]+-)?(\d+)", low)
+        if not match:
+            return False
+        job_id = match.group(1)
+        try:
+            resp = requests.get(
+                f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}",
+                allow_redirects=True,
+                timeout=6,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            )
+            if resp.status_code in (404, 410, 400):
+                return False
+            # 429/999 indica rate-limit do LinkedIn, não necessariamente vaga morta
+            return resp.status_code < 400 or resp.status_code in (429, 999)
+        except Exception:
+            return True
     try:
         resp = requests.head(
             url,
@@ -217,7 +247,8 @@ def select_best_apply_link(raw: dict[str, Any]) -> tuple[str, str]:
 
     if official_candidates:
         official_candidates.sort(key=lambda item: item[0])
-        return official_candidates[0][1], ""
+        best_url = _clean_linkedin_view_url(official_candidates[0][1])
+        return best_url, ""
 
     # Nenhum link oficial direto na JSearch -> busca direta no LinkedIn Jobs (universal, zero 404)
     linkedin_url = _build_linkedin_search_url(employer_name, job_title)
@@ -237,69 +268,91 @@ def is_blacklisted_employer(employer_name: str) -> bool:
     return False
 
 
+def _collect_ats_slugs_for_company(employer_name: str) -> list[str]:
+    """Retorna slugs candidatos (mapeados no config + derivado do nome canônico)."""
+    target_comp = storage.canonical_company(employer_name)
+    derived = re.sub(r"[^a-z0-9]+", "", target_comp)
+    slugs: list[str] = []
+    if target_comp:
+        for board_map in (
+            config.OFFICIAL_GREENHOUSE_BOARDS,
+            config.OFFICIAL_LEVER_BOARDS,
+            config.OFFICIAL_ASHBY_BOARDS,
+            config.OFFICIAL_INHIRE_BOARDS,
+        ):
+            for slug, company_name in board_map.items():
+                if storage.canonical_company(company_name) == target_comp and slug not in slugs:
+                    slugs.append(slug)
+    if derived and derived not in slugs:
+        slugs.append(derived)
+    return slugs
+
+
 def _probe_direct_ats_url(employer_name: str, job_title: str) -> str:
     """Tenta localizar a URL exata da vaga consultando diretamente Greenhouse, Lever, Ashby e InHire."""
-    slug = re.sub(r"[^a-z0-9]+", "", storage.canonical_company(employer_name))
+    slugs = _collect_ats_slugs_for_company(employer_name)
     target_title = storage.canonical_title(job_title)
-    if not slug or not target_title:
+    if not slugs or not target_title:
         return ""
 
-    # 1. Greenhouse
-    try:
-        r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", timeout=6)
-        if r.status_code == 200:
-            for item in r.json().get("jobs") or []:
-                if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("title") or "")), threshold=0.68):
-                    url = str(item.get("absolute_url") or "").strip()
-                    if url:
-                        return url
-    except Exception:
-        pass
+    for slug in slugs:
+        # 1. Greenhouse
+        try:
+            r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", timeout=6)
+            if r.status_code == 200:
+                for item in r.json().get("jobs") or []:
+                    if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("title") or "")), threshold=0.68):
+                        url = str(item.get("absolute_url") or "").strip()
+                        if url:
+                            return url
+        except Exception:
+            pass
 
-    # 2. Lever
-    try:
-        r = requests.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, timeout=6)
-        if r.status_code == 200 and isinstance(r.json(), list):
-            for item in r.json():
-                if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("text") or "")), threshold=0.68):
-                    url = str(item.get("hostedUrl") or item.get("applyUrl") or "").strip()
-                    if url:
-                        return url
-    except Exception:
-        pass
+        # 2. Lever
+        try:
+            r = requests.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, timeout=6)
+            if r.status_code == 200 and isinstance(r.json(), list):
+                for item in r.json():
+                    if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("text") or "")), threshold=0.68):
+                        url = str(item.get("hostedUrl") or item.get("applyUrl") or "").strip()
+                        if url:
+                            return url
+        except Exception:
+            pass
 
-    # 3. Ashby
-    try:
-        r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=6)
-        if r.status_code == 200:
-            for item in r.json().get("jobs") or []:
-                if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("title") or "")), threshold=0.68):
-                    url = str(item.get("jobUrl") or item.get("applyUrl") or "").strip()
-                    if url:
-                        return url
-    except Exception:
-        pass
+        # 3. Ashby
+        try:
+            r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=6)
+            if r.status_code == 200:
+                for item in r.json().get("jobs") or []:
+                    if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("title") or "")), threshold=0.68):
+                        url = str(item.get("jobUrl") or item.get("applyUrl") or "").strip()
+                        if url:
+                            return url
+        except Exception:
+            pass
 
-    # 4. InHire
-    try:
-        r = requests.get("https://api.inhire.app/job-posts/public/pages", headers={"X-Tenant": slug}, timeout=6)
-        if r.status_code == 200:
-            for item in r.json().get("jobsPage") or []:
-                if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("displayName") or "")), threshold=0.68):
-                    jid = str(item.get("jobId") or "").strip()
-                    if jid:
-                        return f"https://{slug}.inhire.app/vagas/{jid}"
-    except Exception:
-        pass
+        # 4. InHire
+        try:
+            r = requests.get("https://api.inhire.app/job-posts/public/pages", headers={"X-Tenant": slug}, timeout=6)
+            if r.status_code == 200:
+                for item in r.json().get("jobsPage") or []:
+                    if storage.titles_are_similar(target_title, storage.canonical_title(str(item.get("displayName") or "")), threshold=0.68):
+                        jid = str(item.get("jobId") or "").strip()
+                        if jid:
+                            return f"https://{slug}.inhire.app/vagas/{jid}"
+        except Exception:
+            pass
 
     return ""
 
 
 def resolve_official_job_url(job: dict[str, Any]) -> tuple[str, str]:
-    """Para vagas aprovadas sem link oficial direto, tenta ATS direto (GH/Lever/Ashby/InHire) e busca web."""
-    primary = str(job.get("job_apply_link") or "")
+    """Tenta promover vagas sem ATS direto (ou com link LinkedIn expirado) para URL oficial verificada."""
+    primary = _clean_linkedin_view_url(str(job.get("job_apply_link") or ""))
     fallback = str(job.get("job_fallback_link") or "")
-    if not fallback:
+    is_linkedin = "linkedin.com" in primary.lower()
+    if not fallback and not is_linkedin:
         return primary, ""
 
     employer = str(job.get("employer_name") or "").strip()
@@ -310,6 +363,16 @@ def resolve_official_job_url(job: dict[str, Any]) -> tuple[str, str]:
     if direct_ats_url:
         logger.info("Link oficial resolvido via API ATS direta para %s — %s: %s", title, employer, direct_ats_url)
         return direct_ats_url, ""
+
+    # Se já temos um link direto /jobs/view/<id> do LinkedIn e ele está ativo, mantém ele
+    if is_linkedin and "/jobs/view/" in primary.lower():
+        if _is_url_reachable(primary):
+            return primary, ""
+        logger.info("Link LinkedIn expirado/inválido descartado (%s); buscando alternativa.", primary)
+        primary = _build_linkedin_search_url(employer, title)
+
+    if not fallback:
+        return primary, ""
 
     # 2. Busca web (DuckDuckGo + Bing) com validação HTTP
     query = (
@@ -427,8 +490,8 @@ def fetch_jsearch_jobs(rapidapi_key: str) -> list[dict[str, Any]]:
     return collected
 
 
-def _is_within_last_24h(iso_date: str | None) -> bool:
-    """Verifica se uma data ISO-8601 está dentro das últimas 24 horas."""
+def _is_within_last_hours(iso_date: str | None, hours: int = 24) -> bool:
+    """Verifica se uma data ISO-8601 está dentro das últimas `hours` horas."""
     if not iso_date:
         return False
     try:
@@ -436,10 +499,15 @@ def _is_within_last_24h(iso_date: str | None) -> bool:
         dt = datetime.fromisoformat(cleaned)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         return dt >= cutoff
     except ValueError:
         return False
+
+
+def _is_within_last_24h(iso_date: str | None) -> bool:
+    """Verifica se uma data ISO-8601 está dentro das últimas 24 horas."""
+    return _is_within_last_hours(iso_date, hours=24)
 
 
 def normalize_gupy_job(raw: dict[str, Any]) -> dict[str, Any] | None:
@@ -486,7 +554,7 @@ def fetch_gupy_jobs() -> list[dict[str, Any]]:
             items = resp.json().get("data") or []
             matched_count = 0
             for item in items:
-                if not _is_within_last_24h(item.get("publishedDate")):
+                if not _is_within_last_hours(item.get("publishedDate"), hours=72):
                     continue
                 company_name = str(item.get("careerPageName") or "")
                 if not check_whitelist(company_name)["in_whitelist"]:
@@ -1264,10 +1332,13 @@ def format_telegram_message(job: dict[str, Any], evaluation: dict[str, Any]) -> 
     fallback_link = str(job.get("job_fallback_link") or "").replace(")", "%29")
 
     if fallback_link:
+        label = "Buscar vaga no LinkedIn" if "linkedin.com/jobs/search" in apply_link.lower() else "Aplicar na vaga"
         link_line = (
-            f"🔗 [Buscar no site da empresa]({apply_link}) · "
-            f"[Fallback]({fallback_link})"
+            f"🔗 [{label}]({apply_link}) · "
+            f"[Alternativa]({fallback_link})"
         )
+    elif "linkedin.com/jobs/search" in apply_link.lower():
+        link_line = f"🔗 [Buscar vaga no LinkedIn]({apply_link})"
     else:
         link_line = f"🔗 [Aplicar na vaga]({apply_link})"
 
@@ -1497,7 +1568,7 @@ def run() -> None:
                 )
 
                 if evaluation["match"] and evaluation["score"] >= config.MIN_MATCH_SCORE:
-                    if job.get("job_fallback_link"):
+                    if job.get("job_fallback_link") or "linkedin.com" in str(job.get("job_apply_link") or "").lower():
                         resolved_primary, resolved_fallback = resolve_official_job_url(job)
                         job["job_apply_link"] = resolved_primary
                         job["job_fallback_link"] = resolved_fallback
@@ -1525,12 +1596,30 @@ def run() -> None:
 
                     apply_res: auto_apply.ApplyResult | None = None
                     if config.AUTO_APPLY_ENABLED:
+                        def _answer_open_question(question_label: str, current_job: dict[str, Any]) -> str | None:
+                            prompt = (
+                                "Responda de forma direta, honesta e profissional (máximo 3 frases, sem inventar fatos) "
+                                "à pergunta de formulário de candidatura abaixo, no mesmo idioma da pergunta.\n\n"
+                                f"Vaga: {current_job.get('job_title')} — {current_job.get('employer_name')}\n"
+                                f"Pergunta: {question_label}\n\n"
+                                f"Perfil do candidato:\n{config.CANDIDATE_PROFILE[:3500]}"
+                            )
+                            resp = _call_with_backoff(
+                                client.models.generate_content,
+                                model=used_model,
+                                contents=prompt,
+                                config=types.GenerateContentConfig(temperature=0.2),
+                            )
+                            text = (resp.text or "").strip()
+                            return text[:1200] if text else None
+
                         apply_res = auto_apply.try_auto_apply(
                             job=job,
                             pdf_bytes=pdf_bytes,
                             pdf_name=pdf_name,
                             candidate_answers=store.get_candidate_answers(),
                             dry_run=config.AUTO_APPLY_DRY_RUN,
+                            answer_generator=_answer_open_question,
                         )
                         store.record_application(
                             job=job,

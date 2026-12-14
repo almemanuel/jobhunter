@@ -8,7 +8,7 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 logger = logging.getLogger("job-hunter-bot")
@@ -47,16 +47,32 @@ _FIELD_PATTERNS: list[tuple[str, str]] = [
     (r"\b(github)\b", "github_url"),
     (r"\b(portfolio|website|site\s*pessoal)\b", "portfolio_url"),
     (r"\b(current\s*company|empresa\s*atual|org|organization)\b", "current_company"),
+    (r"\b(current\s*(?:title|role)|cargo\s*atual)\b", "current_role"),
     (r"\b(city|cidade)\b", "city"),
+    (r"\b(state|estado|province)\b", "state"),
+    (r"\b(country|pa[ií]s)\b", "country"),
     (r"\b(location|localiza[cç][aã]o|endere[cç]o)\b", "location"),
     (r"\b(notice\s*period|aviso\s*pr[eé]vio|disponibilidade|start\s*date|when\s*can\s*you\s*start)\b", "notice_period"),
     (r"\b(university|universidade|school|institui[cç][aã]o|faculdade)\b", "education_school"),
     (r"\b(degree|curso|forma[cç][aã]o|gradua[cç][aã]o)\b", "education_degree"),
     (r"\b(graduation\s*year|ano\s*de\s*formatura|conclus[aã]o)\b", "graduation_year"),
     (r"\b(sponsorship|visa|visto)\b", "needs_visa_sponsorship"),
-    (r"\b(authorized\s*to\s*work|autoriza[cç][aã]o\s*para\s*trabalhar)\b", "work_authorization_br"),
+    (r"\b(authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|autoriza[cç][aã]o\s*para\s*trabalhar|autorizado\s*a\s*trabalhar)\b", "work_authorization_br"),
     (r"\b(english|ingl[eê]s)\b", "english_level"),
 ]
+
+_EEO_PATTERN = re.compile(
+    r"\b(gender|sex|g[eê]nero|race|ethnicity|ra[cç]a|etnia|veteran|disability|defici[eê]ncia|lgbt|pronouns|sexual\s*orientation)\b"
+)
+_HEAR_ABOUT_PATTERN = re.compile(
+    r"\b(how\s+did\s+you\s+hear|como\s+soube|onde\s+encontrou|referral\s*source)\b"
+)
+_CONSENT_PATTERN = re.compile(
+    r"\b(privacy|terms|consent|agree|lgpd|gdpr|acknowledge|policy|pol[ií]tica|termos|concordo|autorizo)\b"
+)
+_SENSITIVE_FIELD_PATTERN = re.compile(
+    r"\b(cpf|rg|ssn|passport|birth|nascimento|address|endere[cç]o|zip|cep|salary|sal[aá]rio|phone|telefone|email|e-mail)\b"
+)
 
 
 @dataclass
@@ -130,11 +146,62 @@ def match_answer_for_field(
             if val:
                 return val
 
+    # 3b. Perguntas comuns de ATS (como soube / EEO voluntário)
+    if _HEAR_ABOUT_PATTERN.search(norm_hint):
+        return answers.get("how_did_you_hear") or "LinkedIn"
+    if _EEO_PATTERN.search(norm_hint):
+        return "__DECLINE_EEO__"
+
     # 4. Match aproximado por slug com chaves customizadas
     for key, val in answers.items():
         if val and len(key) >= 4 and (key in slug or slug in key):
             return val
 
+    return None
+
+
+def _expand_answer_aliases(answer: str) -> list[str]:
+    """Expande equivalências PT/EN e EEO para casar opções de select/combobox/radio."""
+    norm_ans = _norm(answer)
+    if answer == "__DECLINE_EEO__":
+        return [
+            "decline to self-identify",
+            "decline to self identify",
+            "i do not wish to answer",
+            "i don't wish to answer",
+            "prefer not to say",
+            "prefer not to answer",
+            "nao quero informar",
+            "prefiro nao informar",
+            "decline",
+        ]
+    if norm_ans in ("sim", "yes", "true"):
+        return ["yes", "sim", "true"]
+    if norm_ans in ("nao", "no", "false"):
+        return ["no", "nao", "false"]
+    if norm_ans in ("brasil", "brazil"):
+        return ["brazil", "brasil"]
+    return [norm_ans]
+
+
+def _match_option_index(options: list[dict[str, str]], answer: str) -> int | None:
+    """Retorna o índice da melhor opção em um <select> ou lista de opções."""
+    aliases = _expand_answer_aliases(answer)
+    valid_opts = [
+        (i, _norm(opt.get("text", "")), str(opt.get("value", "")).strip())
+        for i, opt in enumerate(options)
+        if _norm(opt.get("text", "")) not in ("", "select...", "select", "choose...", "selecione...")
+    ]
+    # 1. Match exato
+    for i, text, val in valid_opts:
+        if not val and not text:
+            continue
+        if any(text == a for a in aliases):
+            return i
+    # 2. Match por substring
+    for i, text, _ in valid_opts:
+        if any(a in text or (len(text) >= 3 and text in a) for a in aliases):
+            return i
     return None
 
 
@@ -168,6 +235,7 @@ def try_auto_apply(
     pdf_name: str,
     candidate_answers: dict[str, str],
     dry_run: bool = True,
+    answer_generator: Callable[[str, dict[str, Any]], str | None] | None = None,
 ) -> ApplyResult:
     """Tenta preencher (e opcionalmente enviar) candidatura em portais ATS abertos."""
     apply_url = str(job.get("job_apply_link") or "").strip()
@@ -211,12 +279,17 @@ def try_auto_apply(
             page.goto(target_url, wait_until="domcontentloaded")
             page.wait_for_timeout(1500)
 
-            # Ashby normalmente tem uma aba "Application"
-            if portal == "ashby":
-                app_tab = page.locator("button:has-text('Apply'), a:has-text('Application')").first
+            # Ashby e novos boards Greenhouse às vezes abrem na descrição com botão Apply
+            if portal in ("ashby", "greenhouse"):
+                app_tab = page.locator(
+                    "button:has-text('Apply'), a:has-text('Application'), button:has-text('Apply for this job')"
+                ).first
                 if app_tab.count() > 0 and app_tab.is_visible():
-                    app_tab.click()
-                    page.wait_for_timeout(1000)
+                    try:
+                        app_tab.click()
+                        page.wait_for_timeout(1000)
+                    except Exception:
+                        pass
 
             if _page_has_captcha(page):
                 browser.close()
@@ -234,7 +307,7 @@ def try_auto_apply(
                     except Exception as exc:
                         logger.debug("Falha ao anexar CV no formulário: %s", exc)
 
-            # 2. Preenchimento de campos de texto/textarea visíveis
+            # 2. Preenchimento de campos visíveis (input, textarea, select, combobox, checkbox, radio)
             fields_info = page.evaluate(
                 """() => {
                     const results = [];
@@ -253,20 +326,40 @@ def try_auto_apply(
                             const parentLabel = el.closest('label');
                             if (parentLabel) label = parentLabel.innerText.trim();
                         }
+                        if (!label && type === 'radio') {
+                            const fs = el.closest('fieldset');
+                            if (fs) {
+                                const leg = fs.querySelector('legend');
+                                if (leg) label = leg.innerText.trim();
+                            }
+                        }
                         if (!label) {
                             label = el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || '';
                         }
                         const required = el.required || el.getAttribute('aria-required') === 'true' || label.includes('*');
+                        const role = (el.getAttribute('role') || '').toLowerCase();
+                        const ariaAutocomplete = (el.getAttribute('aria-autocomplete') || '').toLowerCase();
+                        let options = [];
+                        if (el.tagName.toLowerCase() === 'select') {
+                            options = Array.from(el.options || []).map(o => ({
+                                value: o.value || '',
+                                text: (o.text || '').trim()
+                            }));
+                        }
                         el.setAttribute('data-jobot-idx', String(idx));
                         results.push({
                             idx,
                             tag: el.tagName.toLowerCase(),
                             type,
+                            role,
+                            ariaAutocomplete,
                             name: el.getAttribute('name') || '',
                             id: el.id || '',
                             label: label.replace(/\\s+/g, ' ').trim(),
                             required,
-                            value: el.value || ''
+                            value: el.value || '',
+                            checked: Boolean(el.checked),
+                            options
                         });
                     });
                     return results;
@@ -275,22 +368,106 @@ def try_auto_apply(
 
             missing_fields: list[dict[str, str]] = []
             seen_missing_keys: set[str] = set()
+            handled_radio_groups: set[str] = set()
 
             for info in fields_info:
+                if info["type"] == "radio":
+                    group_key = info["name"] or info["label"]
+                    if group_key in handled_radio_groups:
+                        continue
+                    hint = f"{info['label']} {info['name']} {info['id']}"
+                    answer = match_answer_for_field(hint, candidate_answers, job=job)
+                    if answer:
+                        group_radios = [f for f in fields_info if f["type"] == "radio" and (f["name"] or f["label"]) == group_key]
+                        aliases = _expand_answer_aliases(answer)
+                        for rad in group_radios:
+                            rad_text = _norm(f"{rad['label']} {rad['value']}")
+                            if any(a in rad_text for a in aliases):
+                                try:
+                                    page.locator(f"[data-jobot-idx='{rad['idx']}']").check()
+                                    handled_radio_groups.add(group_key)
+                                    break
+                                except Exception:
+                                    pass
+                    continue
+
+                if info["type"] == "checkbox":
+                    if info["checked"]:
+                        continue
+                    if info["required"] and _CONSENT_PATTERN.search(_norm(info["label"])):
+                        try:
+                            page.locator(f"[data-jobot-idx='{info['idx']}']").check()
+                        except Exception:
+                            pass
+                    continue
+
                 if info["value"]:
                     continue
+
                 hint = f"{info['label']} {info['name']} {info['id']}"
                 answer = match_answer_for_field(hint, candidate_answers, job=job)
                 loc = page.locator(f"[data-jobot-idx='{info['idx']}']")
 
-                if answer and info["tag"] in ("input", "textarea") and info["type"] not in ("checkbox", "radio"):
+                if info["tag"] == "select":
+                    if answer and info["options"]:
+                        opt_idx = _match_option_index(info["options"], answer)
+                        if opt_idx is not None:
+                            try:
+                                opt_val = info["options"][opt_idx]["value"]
+                                loc.select_option(value=opt_val)
+                                continue
+                            except Exception:
+                                pass
+                    if info["required"]:
+                        clean_label = info["label"].rstrip("* ").strip() or info["name"] or "Campo obrigatório"
+                        key = slugify_field_key(clean_label)
+                        if key not in seen_missing_keys:
+                            seen_missing_keys.add(key)
+                            missing_fields.append({"key": key, "label": clean_label[:80]})
+                    continue
+
+                if info["role"] == "combobox" or info["ariaAutocomplete"]:
+                    if answer:
+                        try:
+                            loc.click()
+                            aliases = _expand_answer_aliases(answer)
+                            query_text = "Decline" if answer == "__DECLINE_EEO__" else answer
+                            loc.fill(query_text)
+                            page.wait_for_timeout(450)
+                            opts = page.locator("[role='option'], .select__option")
+                            clicked = False
+                            opt_count = min(opts.count(), 15)
+                            for oi in range(opt_count):
+                                opt_el = opts.nth(oi)
+                                opt_txt = _norm(opt_el.inner_text() or "")
+                                if any(a in opt_txt for a in aliases):
+                                    opt_el.click()
+                                    clicked = True
+                                    break
+                            if not clicked and opt_count > 0:
+                                opts.first.click()
+                                clicked = True
+                            if clicked:
+                                continue
+                        except Exception:
+                            pass
+
+                if not answer and info["required"] and answer_generator and not _SENSITIVE_FIELD_PATTERN.search(_norm(hint)):
+                    try:
+                        generated = answer_generator(info["label"] or info["name"], job)
+                        if generated:
+                            answer = generated.strip()
+                    except Exception:
+                        pass
+
+                if answer and answer != "__DECLINE_EEO__" and info["tag"] in ("input", "textarea"):
                     try:
                         loc.fill(answer)
                         continue
                     except Exception:
                         pass
 
-                if info["required"] and info["type"] not in ("checkbox", "radio"):
+                if info["required"]:
                     clean_label = info["label"].rstrip("* ").strip() or info["name"] or "Campo obrigatório"
                     key = slugify_field_key(clean_label)
                     if key not in seen_missing_keys:

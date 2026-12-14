@@ -46,9 +46,9 @@ JSEARCH_API_URL: str = "https://jsearch.p.rapidapi.com/search-v2"
 JSEARCH_API_HOST: str = "jsearch.p.rapidapi.com"
 
 GUPY_API_URL: str = "https://portal.api.gupy.io/api/v1/jobs"
-ENABLE_GUPY: bool = os.getenv("ENABLE_GUPY", "false").lower() in ("1", "true", "yes")
+ENABLE_GUPY: bool = os.getenv("ENABLE_GUPY", "true").lower() in ("1", "true", "yes")
 ENABLE_OFFICIAL_ATS: bool = os.getenv("ENABLE_OFFICIAL_ATS", "true").lower() in ("1", "true", "yes")
-MAX_NEW_ATS_JOBS_PER_RUN: int = int(os.getenv("MAX_NEW_ATS_JOBS_PER_RUN", "15"))
+MAX_NEW_ATS_JOBS_PER_RUN: int = int(os.getenv("MAX_NEW_ATS_JOBS_PER_RUN", "25"))
 
 # APIs oficiais de ATS (100% diretas das empresas, zero agregadores/paywalls)
 OFFICIAL_GREENHOUSE_BOARDS: dict[str, str] = {
@@ -122,14 +122,19 @@ BLACKLISTED_EMPLOYERS: tuple[str, ...] = (
 
 OFFICIAL_ATS_TITLE_KEYWORDS: tuple[str, ...] = (
     "ai engineer",
+    "ai developer",
     "llm",
     "genai",
     "generative ai",
+    "inteligencia artificial",
+    "engenharia de ia",
     "analytics engineer",
     "data engineer",
     "engenheiro de dados",
     "engenharia de dados",
     "data platform",
+    "data scientist",
+    "cientista de dados",
     "machine learning",
     "ml engineer",
     "applied ai",
@@ -353,22 +358,25 @@ QUERY_REMOTE_INTL: str = (
 
 JSEARCH_PLANS: list[dict[str, str]] = [
     # Ponta Grossa, PR (queries 1 e 2)
-    {"query": QUERY_AI, "location": "Ponta Grossa, Paraná, Brazil", "date_posted": "today"},
-    {"query": QUERY_DATA, "location": "Ponta Grossa, Paraná, Brazil", "date_posted": "today"},
+    {"query": QUERY_AI, "location": "Ponta Grossa, Paraná, Brazil", "date_posted": "3days"},
+    {"query": QUERY_DATA, "location": "Ponta Grossa, Paraná, Brazil", "date_posted": "3days"},
     # Brasil / Remoto (queries 1, 2 e 3)
-    {"query": QUERY_AI, "location": "Brazil", "date_posted": "today"},
-    {"query": QUERY_DATA, "location": "Brazil", "date_posted": "today"},
-    {"query": QUERY_REMOTE_INTL, "location": "Brazil", "date_posted": "today"},
+    {"query": QUERY_AI, "location": "Brazil", "date_posted": "3days"},
+    {"query": QUERY_DATA, "location": "Brazil", "date_posted": "3days"},
+    {"query": QUERY_REMOTE_INTL, "location": "Brazil", "date_posted": "3days"},
 ]
 
 # Termos de busca na API pública da Gupy (focados em empresas da whitelist BR)
 GUPY_SEARCH_TERMS: list[str] = [
     "AI Engineer",
+    "Inteligência Artificial",
     "LLM",
     "GenAI",
     "Analytics Engineer",
     "Data Engineer",
     "Engenheiro de Dados",
+    "Cientista de Dados",
+    "Machine Learning",
     "Tech Lead",
 ]
 
@@ -379,7 +387,7 @@ GUPY_SEARCH_TERMS: list[str] = [
 PROFILE_PATH: str = os.getenv("PROFILE_PATH", "profile.md")
 ENABLE_TAILORED_CV: bool = os.getenv("ENABLE_TAILORED_CV", "true").lower() in ("1", "true", "yes")
 AUTO_APPLY_ENABLED: bool = os.getenv("AUTO_APPLY_ENABLED", "true").lower() in ("1", "true", "yes")
-AUTO_APPLY_DRY_RUN: bool = os.getenv("AUTO_APPLY_DRY_RUN", "true").lower() in ("1", "true", "yes")
+AUTO_APPLY_DRY_RUN: bool = os.getenv("AUTO_APPLY_DRY_RUN", "false").lower() in ("1", "true", "yes")
 SEND_DAILY_HEARTBEAT: bool = os.getenv("SEND_DAILY_HEARTBEAT", "true").lower() in ("1", "true", "yes")
 
 # Respostas padrão do candidato (pré-populam `candidate_answers` no Neon sem sobrescrever edições manuais)

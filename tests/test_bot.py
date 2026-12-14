@@ -451,6 +451,67 @@ class TestAutoApplyAndCandidateAnswers(unittest.TestCase):
         self.assertTrue(bot.check_whitelist("TotalPass")["in_br_remote"])
         self.assertTrue(bot.check_whitelist("Stone Co.")["in_br_remote"])
 
+    def test_linkedin_url_cleaning_and_search_label(self) -> None:
+        cleaned = bot._clean_linkedin_view_url(
+            "https://www.linkedin.com/jobs/view/123456789/?trk=public_jobs&refId=abc"
+        )
+        self.assertEqual(cleaned, "https://www.linkedin.com/jobs/view/123456789")
+
+        search_url = bot._build_linkedin_search_url("Nubank", "[Job - 999] AI Engineer (Remote)")
+        self.assertIn("linkedin.com/jobs/search/", search_url)
+        self.assertNotIn("999", search_url)
+
+        msg = bot.format_telegram_message(
+            {
+                "job_title": "AI Engineer",
+                "employer_name": "Nubank",
+                "job_apply_link": search_url,
+                "job_fallback_link": "https://example.com/fallback",
+            },
+            {
+                "categoria": "BR Remoto CLT",
+                "regime_detectado": "CLT",
+                "score": 8,
+                "clima_e_cultura": "Bom clima.",
+                "motivo": "Fit técnico.",
+            },
+        )
+        self.assertIn("Buscar vaga no LinkedIn", msg)
+
+    def test_is_url_reachable_checks_linkedin_view_status(self) -> None:
+        resp_404 = MagicMock(status_code=404)
+        resp_200 = MagicMock(status_code=200)
+        with patch("bot.requests.get", return_value=resp_404):
+            self.assertFalse(bot._is_url_reachable("https://www.linkedin.com/jobs/view/999999"))
+        with patch("bot.requests.get", return_value=resp_200):
+            self.assertTrue(bot._is_url_reachable("https://www.linkedin.com/jobs/view/123456"))
+
+    def test_collect_ats_slugs_includes_mapped_board_slug(self) -> None:
+        slugs = bot._collect_ats_slugs_for_company("Wellhub")
+        self.assertIn("gympass", slugs)
+
+    def test_auto_apply_option_matching_and_eeo(self) -> None:
+        answers = {k: v[1] for k, v in config.DEFAULT_CANDIDATE_ANSWERS.items()}
+        self.assertEqual(
+            auto_apply.match_answer_for_field("Are you legally authorized to work in Brazil?", answers),
+            "Sim",
+        )
+        self.assertEqual(
+            auto_apply.match_answer_for_field("Gender identity", answers),
+            "__DECLINE_EEO__",
+        )
+        opts = [
+            {"value": "", "text": "Select..."},
+            {"value": "y", "text": "Yes"},
+            {"value": "n", "text": "No"},
+        ]
+        self.assertEqual(auto_apply._match_option_index(opts, "Sim"), 1)
+        eeo_opts = [
+            {"value": "m", "text": "Male"},
+            {"value": "d", "text": "I don't wish to answer"},
+        ]
+        self.assertEqual(auto_apply._match_option_index(eeo_opts, "__DECLINE_EEO__"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
