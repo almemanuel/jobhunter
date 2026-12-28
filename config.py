@@ -77,6 +77,7 @@ OFFICIAL_LEVER_BOARDS: dict[str, str] = {
 OFFICIAL_ASHBY_BOARDS: dict[str, str] = {
     "snowflake": "Snowflake",
     "kraken": "Kraken",
+    "payward": "Payward (Kraken)",
     "nomad": "Nomad",
 }
 
@@ -157,13 +158,16 @@ OFFICIAL_ATS_LOCATION_KEYWORDS: tuple[str, ...] = (
 )
 
 OFFICIAL_ATS_EXCLUDED_LOCATIONS: tuple[str, ...] = (
+    "united states",
     "united states only",
     "us only",
-    "usa only",
-    "u.s. only",
+    "usa",
+    "u.s.",
+    "united kingdom",
     "uk only",
-    "emea only",
-    "apac only",
+    "europe",
+    "emea",
+    "apac",
     "san francisco",
     "new york",
     "seattle",
@@ -178,6 +182,10 @@ OFFICIAL_ATS_EXCLUDED_LOCATIONS: tuple[str, ...] = (
     "india",
     "canada",
     "australia",
+    "germany",
+    "spain",
+    "portugal",
+    "poland",
 )
 
 HTTP_TIMEOUT_SECONDS: int = 30
@@ -195,7 +203,50 @@ BLACKLISTED_APPLY_DOMAINS: list[str] = [
     "bebee.com",
     "whatjobs.com",
     "jobrapido.com",
+    "simplyhired",
+    "glassdoor",
+    "indeed",
+    "catho.com",
+    "infojobs.com",
+    "vagas.com",
+    "bne.com",
+    "trabalhabrasil",
+    "programathor",
+    "geekhunter",
+    "jobgether",
 ]
+
+EMPLOYER_DOMAIN_STOPWORDS: frozenset[str] = frozenset({
+    "banco",
+    "grupo",
+    "tech",
+    "technology",
+    "tecnologia",
+    "data",
+    "dados",
+    "brasil",
+    "brazil",
+    "solutions",
+    "solucoes",
+    "sistemas",
+    "systems",
+    "consultoria",
+    "consulting",
+    "servicos",
+    "services",
+    "software",
+    "digital",
+    "cloud",
+    "labs",
+    "company",
+    "corp",
+    "ltda",
+    "inc",
+    "llc",
+    "net",
+    "com",
+    "org",
+})
 
 # Portais oficiais / ATS priorizados logo após o site direto da empresa
 PREFERRED_ATS_DOMAINS: list[str] = [
@@ -463,8 +514,16 @@ BUSINESS_RULES: str = """
    - Prioridade máxima para TARGET_COMPANIES_PG.
    - Faixa salarial estimada/compatível: >= R$ 6.000,00 CLT.
 3. **Cenário C — Exterior (Remoto Internacional):**
-   - Inglês não pode ser bloqueador: aceitar vagas com inglês técnico/leitura, comunicação assíncrona ou em português. Descartar imediatamente se exigir fluência/avançado, calls diárias síncronas em inglês ou autorização de trabalho/residência fora do Brasil.
-   - Faixa salarial estimada/compatível: >= US$ 2.500/mês (aceita estimativa baseada em nível/stack/país quando omitido).
+   - Inglês não pode ser bloqueador: aceitar vagas com inglês técnico/leitura, comunicação prioritariamente escrita/assíncrona ou em português. Descartar imediatamente se exigir fluência/avançado falado, calls diárias síncronas em inglês ou autorização de trabalho/residência fora do Brasil.
+   - Faixa salarial estimada/compatível: >= US$ 2.500/mês para contratos fixos (aceita estimativa baseada em nível/stack/país quando omitido).
+   - **Bicos / Freelance Assíncrono em Dólar:** INCLUIR também contratos flexíveis em dólar (por hora ou por tarefa, ex.: avaliação/treinamento de código ou IA, data annotation técnica) que sejam prioritariamente assíncronos/escritos e sem calls diárias — ótimos como renda extra paralela ao emprego fixo (para esses casos, não exigir mínimo de US$ 2.500/mês fixo).
+
+### Regra de Pedida Salarial (`pedida_salarial`)
+Sempre sugira uma pedida salarial curta e realista **calibrada tanto para a empresa específica (porte, setor, faixa de mercado no Glassdoor/web) quanto para o momento do candidato** (concluindo graduação em Dez/2026, perfil Pleno forte em Dados/IA). Empresas diferentes pagam faixas diferentes:
+- **Big Techs, Bancos Tier-1 e Fintechs de ponta (ex: Nubank, iFood, Mercado Livre, Itaú, BV):** faixa mais alta do porte para Pleno (ex.: R$ 8.500–11.000 CLT conforme nível e pacote).
+- **Consultorias, Scale-ups e Empresas Médias Remotas:** faixa intermediária (ex.: R$ 7.000–9.000 CLT; ou PJ equivalente ~1,35x–1,4x).
+- **Empresas Locais / Menores (ex: Ponta Grossa / região):** faixa compatível com o mercado local (ex.: R$ 5.500–7.500 CLT).
+- **Internacional / Freelance USD:** faixa anunciada (ex.: US$ 50–75/h) ou ajustada ao porte da empresa (ex.: US$ 2.500–4.000/mês em contrato fixo).
 
 ### Régua Rigorosa de Pontuação (`score` de 0 a 10 — SEJA CRÍTICO E REALISTA)
 - **0 a 3 (`match: false`):** Violou critério eliminatório (PJ no Brasil, presencial/híbrido fora de Ponta Grossa, inglês avançado/fluente obrigatório, cultura tóxica ou empresa desconhecida sem reputação).
@@ -507,6 +566,7 @@ EVALUATION_RESPONSE_SCHEMA: dict = {
         "clima_e_cultura": {"type": "STRING"},
         "motivo": {"type": "STRING"},
         "destaque_cv": {"type": "STRING"},
+        "pedida_salarial": {"type": "STRING"},
     },
     "required": [
         "match",
@@ -517,5 +577,6 @@ EVALUATION_RESPONSE_SCHEMA: dict = {
         "clima_e_cultura",
         "motivo",
         "destaque_cv",
+        "pedida_salarial",
     ],
 }

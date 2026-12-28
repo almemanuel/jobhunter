@@ -11,6 +11,7 @@
 - **LinkedIn:** https://www.linkedin.com/in/almeida-emanuel
 - **Posicionamento:** AI Engineer | Data Platform Engineer | Analytics Engineer | Tech Lead / Team Lead (Pleno / Sênior / Liderança Técnica)
 - **Idiomas:** Português (Nativo), Inglês (Técnico / Leitura — Elementary em conversação), Espanhol (Básico / Limited Working)
+  > **REGRA DE IDIOMA NA TRIAGEM:** Para vagas internacionais ou em inglês, só aprovar se a comunicação do dia a dia for **prioritariamente escrita/assíncrona**. Rejeitar vagas que exijam inglês avançado/fluente falado ou intensa colaboração síncrona (calls diárias), até evoluir o inglês conversacional. **Exceção positiva ("bicos" em dólar):** contratos flexíveis por hora/tarefa em dólar (como avaliação de código/IA ou data annotation técnica) são bem-vindos como renda extra paralela ao emprego fixo, desde que sejam assíncronos/escritos.
 
 ## 2. Resumo Executivo
 
@@ -20,7 +21,8 @@ Engenheiro atuando na interseção entre **Engenharia de Dados, Engenharia de So
 
 ### Faculdade UNIGUAÇU (Uniscale) — Analista de Dados / Analytics Engineer Pleno
 *Setembro de 2026 – Presente | Ponta Grossa, PR*
-- Desenvolvimento de produtos de dados ponta a ponta, indo além do BI tradicional com arquitetura de software completa (front-end em React/TypeScript, back-end em Python/FastAPI e APIs) para consumo analítico e governança.
+- Desenvolvimento de produtos de dados full-stack ponta a ponta (indo além do BI tradicional), integrando front-end em **React/TypeScript**, back-end em **Python/FastAPI** e APIs RESTful para consumo analítico e governança.
+- Desenvolvimento de servidores e integrações **MCP (Model Context Protocol)** para conectar LLMs e agentes de IA a fontes de dados corporativas e ferramentas internas de forma segura e estruturada.
 - Construção de pipelines corporativos (ELT/ETL), camadas analíticas de alta performance, automação e governança de dados na Uniscale.
 
 ### Valence Tech — Projeto Paralelo / Liderança de Produto & Mentoria (PM/PO)
@@ -74,7 +76,7 @@ Engenheiro atuando na interseção entre **Engenharia de Dados, Engenharia de So
 
 ## 5. Stack Técnica Comprovada
 
-- **GenAI & Engenharia de Contexto:** LLMs, LLMs locais, LangChain, Agentes Autônomos, Prompt Engineering, RAG, Recuperação de Contexto, Sanitização/Anonimização de PII (LGPD), n8n, OpenCV / OCR.
+- **GenAI & Engenharia de Contexto:** LLMs, LLMs locais, MCP (Model Context Protocol), LangChain, Agentes Autônomos, Prompt Engineering, RAG, Recuperação de Contexto, Sanitização/Anonimização de PII (LGPD), n8n, OpenCV / OCR.
 - **Engenharia & Plataformas de Dados:** Python, SQL Avançado, Databricks, PySpark, Apache Airflow, Prefect, DuckDB, PostgreSQL, Modelagem Analítica, Data Quality, Catálogo e Governança de Dados, Power BI (otimização de camadas/consultas).
 - **Engenharia de Software & APIs:** FastAPI, Flask, SQLAlchemy, Pandas, APIs RESTful, React, TypeScript, Docker, Git/GitHub, Clean Code.
 - **Liderança Técnica, Produto & Gestão:** Planejamento estratégico e técnico, orientação e mentoria técnica de desenvolvedores, definição de roadmap, priorização de backlog, gestão de entregas ágeis (Scrum/Kanban), arquitetura de alto nível, visão de produto (PM/PO) e alinhamento técnico-negócio.

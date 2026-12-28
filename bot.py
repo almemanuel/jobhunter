@@ -139,10 +139,18 @@ def _is_preferred_ats(url: str) -> bool:
 
 
 def _matches_employer_domain(url: str, employer_name: str) -> bool:
-    """Verifica se o domínio da URL contém o nome normalizado da empresa."""
+    """Verifica se o domínio da URL contém o nome distintivo da empresa (evitando stopwords)."""
+    if not url or _is_blacklisted_domain(url):
+        return False
     host = (urlparse(url.lower()).netloc or "").lower()
-    tokens = [t for t in _normalize_text(employer_name).split() if len(t) >= 3]
-    return any(tok in host for tok in tokens)
+    if not host:
+        return False
+    raw_tokens = [t for t in _normalize_text(employer_name).split() if len(t) >= 3]
+    tokens = [t for t in raw_tokens if t not in config.EMPLOYER_DOMAIN_STOPWORDS]
+    if tokens:
+        return any(tok in host for tok in tokens)
+    joined = re.sub(r"[^a-z0-9]", "", _normalize_text(employer_name))
+    return len(joined) >= 3 and joined in host
 
 
 def _clean_linkedin_view_url(url: str) -> str:
@@ -186,6 +194,27 @@ def _is_url_reachable(url: str) -> bool:
                 return False
             # 429/999 indica rate-limit do LinkedIn, não necessariamente vaga morta
             return resp.status_code < 400 or resp.status_code in (429, 999)
+        except Exception:
+            return True
+    # Portais SPA brasileiros com API pública: valida status real da vaga em vez de confiar no 200 do HTML
+    jobii_match = re.search(r"vagas\.jobii\.com\.br/vagas/(\d+)", low)
+    if jobii_match:
+        try:
+            resp = requests.get(f"https://services.jobii.com.br/portal/jobs/{jobii_match.group(1)}", timeout=6)
+            if resp.status_code != 200:
+                return False
+            status_name = str(((resp.json() or {}).get("status") or {}).get("name") or "").upper()
+            return status_name in ("", "OPENED", "OPEN")
+        except Exception:
+            return True
+    dbc_match = re.search(r"vagas\.dbccompany\.com\.br/vagas/(\d+)", low)
+    if dbc_match:
+        try:
+            resp = requests.get(
+                f"https://ecos.dbccompany.com.br/api/external-recruitments/vacancies/public/{dbc_match.group(1)}",
+                timeout=6,
+            )
+            return resp.status_code == 200
         except Exception:
             return True
     try:
@@ -1104,7 +1133,8 @@ def _build_stage_b_prompt(job: dict[str, Any], whitelist_info: dict[str, Any]) -
         '  "regime_detectado": "CLT" | "PJ" | "Internacional/Contractor" | "Não especificado",\n'
         '  "clima_e_cultura": "resumo objetivo das evidências encontradas na busca web e na descrição",\n'
         '  "motivo": "1 frase objetiva explicando o porquê da aprovação ou descarte",\n'
-        '  "destaque_cv": "1 recomendação prática de qual experiência/skill destacar na candidatura"\n'
+        '  "destaque_cv": "1 recomendação prática de qual experiência/skill destacar na candidatura",\n'
+        '  "pedida_salarial": "sugestão curta de pedida salarial (ex: R$ 8.500 CLT ou US$ 50-75/h)"\n'
         "}\n"
         "```"
     )
@@ -1169,6 +1199,7 @@ def _normalize_evaluation(raw: dict[str, Any], na_whitelist: bool) -> dict[str, 
         "clima_e_cultura": str(raw.get("clima_e_cultura") or "Sem informações suficientes.").strip(),
         "motivo": str(raw.get("motivo") or "Sem justificativa informada.").strip(),
         "destaque_cv": str(raw.get("destaque_cv") or "N/A").strip(),
+        "pedida_salarial": str(raw.get("pedida_salarial") or "A combinar").strip(),
     }
 
 
@@ -1328,6 +1359,7 @@ def format_telegram_message(job: dict[str, Any], evaluation: dict[str, Any]) -> 
     score = evaluation["score"]
     clima = escape_markdown(evaluation["clima_e_cultura"])
     motivo = escape_markdown(evaluation["motivo"])
+    pedida = escape_markdown(str(evaluation.get("pedida_salarial") or "A combinar"))
     apply_link = job["job_apply_link"].replace(")", "%29")
     fallback_link = str(job.get("job_fallback_link") or "").replace(")", "%29")
 
@@ -1345,6 +1377,7 @@ def format_telegram_message(job: dict[str, Any], evaluation: dict[str, Any]) -> 
     return (
         f"🎯 *{job_title}* — {employer_name}\n"
         f"📌 {categoria} · {regime} · *{score}/10*\n"
+        f"💰 Pedida sugerida: {pedida}\n"
         f"🏢 {clima}\n"
         f"💡 {motivo}\n"
         f"{link_line}"

@@ -159,7 +159,16 @@ class TestNormalizationAndDates(unittest.TestCase):
         self.assertTrue(bot._ats_job_matches_filters("Senior Analytics Engineer", "Brazil - Remote"))
         self.assertTrue(bot._ats_job_matches_filters("AI Engineer", "Remote - LATAM"))
         self.assertFalse(bot._ats_job_matches_filters("Senior Analytics Engineer", "San Francisco, CA"))
+        self.assertFalse(bot._ats_job_matches_filters("AI Engineer", "United Kingdom"))
+        self.assertFalse(bot._ats_job_matches_filters("AI Engineer", "Remote - United States"))
         self.assertFalse(bot._ats_job_matches_filters("Account Executive", "Brazil - Remote"))
+
+    def test_matches_employer_domain_ignores_stopwords_and_blacklisted_domains(self) -> None:
+        self.assertFalse(bot._matches_employer_domain("https://bancodeempregos.com.br/vaga/1", "Banco Alfa"))
+        self.assertFalse(bot._matches_employer_domain("https://techvagas.com/vaga/1", "Tech Solutions"))
+        self.assertFalse(bot._matches_employer_domain("https://br.indeed.com/viewjob?jk=1", "Indeed"))
+        self.assertTrue(bot._matches_employer_domain("https://carreiras.bancobv.com.br/vaga/1", "BancoBV"))
+        self.assertTrue(bot._matches_employer_domain("https://jobs.dbccompany.com.br/vagas/1", "DBC Company"))
 
 
 class TestJsonExtractionAndTelegram(unittest.TestCase):
